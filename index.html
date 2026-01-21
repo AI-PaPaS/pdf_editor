@@ -1,0 +1,976 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PDF 編集ツール Pro (画像対応・ズーム機能付)</title>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- PDF Libraries & Icons -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+    <script src="https://unpkg.com/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/Sortable/1.15.0/Sortable.min.js"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        brand: {
+                            50: '#eff6ff',
+                            100: '#dbeafe',
+                            500: '#3b82f6',
+                            600: '#2563eb',
+                            700: '#1d4ed8',
+                        }
+                    },
+                    animation: {
+                        'spin-slow': 'spin 3s linear infinite',
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        /* Custom Scrollbar */
+        ::-webkit-scrollbar {
+            width: 8px;
+            height: 8px;
+        }
+        ::-webkit-scrollbar-track {
+            background: #f1f1f1; 
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #c1c1c1; 
+            border-radius: 4px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: #a8a8a8; 
+        }
+
+        .page-card {
+            transition: transform 0.2s, box-shadow 0.2s;
+            user-select: none;
+        }
+        .page-card:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1);
+        }
+        
+        /* Selection Styles */
+        .page-card.selected {
+            border-color: #3b82f6;
+            ring-width: 2px;
+            ring-color: #3b82f6;
+            ring-offset-width: 2px;
+            background-color: #eff6ff;
+        }
+        .page-card.selected .page-num-display {
+            background-color: #3b82f6;
+            color: white;
+            padding-left: 6px;
+            padding-right: 6px;
+            border-radius: 4px;
+        }
+
+        .sortable-ghost {
+            opacity: 0.4;
+            background: #e5e7eb;
+            border: 2px dashed #9ca3af;
+        }
+        .sortable-drag {
+            cursor: grabbing;
+        }
+        
+        /* Drag Overlay */
+        #dragOverlay {
+            background: rgba(255, 255, 255, 0.9);
+            backdrop-filter: blur(4px);
+            transition: opacity 0.2s, visibility 0.2s;
+        }
+
+        /* Selection Toolbar */
+        #selectionToolbar {
+            transition: transform 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+        }
+        #selectionToolbar.hidden-toolbar {
+            transform: translateY(150%);
+        }
+
+        /* Dynamic Grid for Zoom */
+        #grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(var(--card-width, 160px), 1fr));
+            gap: 1rem;
+        }
+        
+        /* Range Slider Styling */
+        input[type=range] {
+            -webkit-appearance: none;
+            background: transparent;
+        }
+        input[type=range]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            height: 16px;
+            width: 16px;
+            border-radius: 50%;
+            background: #3b82f6;
+            cursor: pointer;
+            margin-top: -6px;
+        }
+        input[type=range]::-webkit-slider-runnable-track {
+            width: 100%;
+            height: 4px;
+            cursor: pointer;
+            background: #e5e7eb;
+            border-radius: 2px;
+        }
+    </style>
+</head>
+<body class="bg-gray-50 text-gray-800 h-screen flex flex-col overflow-hidden font-sans">
+
+    <!-- Header -->
+    <header class="bg-white border-b border-gray-200 px-4 sm:px-6 py-3 flex flex-col sm:flex-row justify-between items-center shadow-sm z-20 gap-3">
+        <div class="flex items-center gap-3 w-full sm:w-auto">
+            <div class="bg-brand-600 text-white p-2 rounded-lg shrink-0">
+                <i data-lucide="files" class="w-6 h-6"></i>
+            </div>
+            <div>
+                <h1 class="text-lg sm:text-xl font-bold text-gray-900 leading-tight">PDF Editor</h1>
+                <p class="text-xs text-gray-500 hidden sm:block">結合・画像変換・ページ編集</p>
+            </div>
+        </div>
+        
+        <div class="flex flex-wrap items-center gap-2 w-full sm:w-auto justify-end">
+            <!-- Hidden Inputs -->
+            <input type="file" id="fileInput" multiple accept=".pdf,.jpg,.jpeg,.png" class="hidden">
+            
+            <!-- Add Buttons -->
+            <div class="flex gap-2">
+                <button id="addBlankBtn" class="flex items-center gap-1 bg-white border border-gray-300 text-gray-700 px-3 py-2 rounded-lg hover:bg-gray-50 transition text-sm whitespace-nowrap" title="空白ページを追加">
+                    <i data-lucide="file-plus-2" class="w-4 h-4 pointer-events-none"></i>
+                    <span class="hidden md:inline pointer-events-none">空白</span>
+                </button>
+                <button id="addPdfBtn" class="flex items-center gap-2 bg-white border border-gray-300 text-gray-700 px-3 py-2 rounded-lg hover:bg-gray-50 transition font-medium text-sm whitespace-nowrap">
+                    <i data-lucide="plus" class="w-4 h-4 pointer-events-none"></i>
+                    <span class="pointer-events-none">ファイル追加</span>
+                </button>
+            </div>
+
+            <div class="h-8 w-px bg-gray-300 mx-1 hidden sm:block"></div>
+
+            <!-- Filename & Download -->
+            <div class="flex gap-2 w-full sm:w-auto">
+                <input type="text" id="filenameInput" placeholder="ファイル名" value="" 
+                    class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-brand-500 focus:border-brand-500 block w-full sm:w-40 px-2.5 py-2 font-mono" />
+                
+                <button id="downloadBtn" class="flex items-center gap-2 bg-brand-600 text-white px-4 py-2 rounded-lg hover:bg-brand-700 transition font-medium text-sm shadow-md disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap flex-1 sm:flex-none justify-center">
+                    <i data-lucide="download" class="w-4 h-4 pointer-events-none"></i>
+                    <span class="pointer-events-none">保存</span>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- Main Content -->
+    <main class="flex-1 flex flex-col relative overflow-hidden" id="mainContainer">
+        
+        <!-- Toolbar -->
+        <div class="bg-white border-b border-gray-200 px-6 py-2 flex flex-wrap justify-between items-center text-sm z-10 shrink-0 gap-2">
+            <div class="flex items-center gap-4">
+                <span class="text-gray-500 font-medium whitespace-nowrap" id="pageCount">0 ページ</span>
+                
+                <!-- Zoom Slider -->
+                <div class="flex items-center gap-2 pl-4 border-l border-gray-300">
+                    <i data-lucide="zoom-out" class="w-3 h-3 text-gray-400"></i>
+                    <input type="range" id="zoomSlider" min="100" max="300" value="160" class="w-24 sm:w-32">
+                    <i data-lucide="zoom-in" class="w-3 h-3 text-gray-400"></i>
+                </div>
+            </div>
+
+            <button id="clearAllBtn" class="text-red-500 hover:text-red-700 hover:bg-red-50 px-3 py-1 rounded transition flex items-center gap-1 cursor-pointer whitespace-nowrap ml-auto">
+                <i data-lucide="trash-2" class="w-4 h-4 pointer-events-none"></i>
+                <span class="pointer-events-none">全てクリア</span>
+            </button>
+        </div>
+
+        <!-- Scrollable Area -->
+        <div id="scrollArea" class="flex-1 overflow-y-auto bg-gray-50 relative outline-none" tabindex="0">
+            
+            <!-- Empty State -->
+            <div id="emptyState" class="absolute inset-0 flex flex-col items-center justify-center pointer-events-none z-0">
+                <div class="bg-white p-8 rounded-2xl shadow-sm border-2 border-dashed border-gray-300 text-center max-w-md mx-4">
+                    <div class="bg-brand-50 text-brand-600 w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-4">
+                        <i data-lucide="upload-cloud" class="w-8 h-8"></i>
+                    </div>
+                    <h3 class="text-lg font-bold text-gray-900 mb-2">ファイルをドロップ</h3>
+                    <p class="text-gray-500 mb-6 text-sm">PDF または 画像(JPG/PNG) に対応</p>
+                    <p class="text-xs text-gray-400">ファイルは外部に送信されません</p>
+                </div>
+            </div>
+
+            <!-- Page Grid -->
+            <div id="grid" class="p-6 pb-32 relative z-0 min-h-full content-start" style="--card-width: 160px;">
+                <!-- Pages will be inserted here -->
+            </div>
+        </div>
+    </main>
+
+    <!-- Selection Floating Toolbar -->
+    <div id="selectionToolbar" class="fixed bottom-0 left-0 right-0 bg-white border-t border-gray-200 shadow-[0_-4px_6px_-1px_rgba(0,0,0,0.1)] p-4 flex justify-between items-center z-[100] hidden-toolbar">
+        <div class="flex items-center gap-2">
+            <span class="bg-brand-100 text-brand-700 px-3 py-1 rounded-full text-sm font-bold" id="selectedCountBadge">0</span>
+            <span class="text-gray-600 text-sm font-medium">ページ選択中</span>
+        </div>
+        <div class="flex gap-2">
+            <button onclick="window.rotateSelectedPages(event)" class="flex items-center gap-2 bg-gray-100 hover:bg-gray-200 text-gray-700 px-4 py-2 rounded-lg transition text-sm font-medium cursor-pointer active:bg-gray-300">
+                <i data-lucide="rotate-cw" class="w-4 h-4 pointer-events-none"></i>
+                <span class="pointer-events-none">回転</span>
+            </button>
+            <button onclick="window.confirmDeletePages(event)" class="flex items-center gap-2 bg-red-50 hover:bg-red-100 text-red-600 px-4 py-2 rounded-lg transition text-sm font-medium cursor-pointer active:bg-red-200">
+                <i data-lucide="trash-2" class="w-4 h-4 pointer-events-none"></i>
+                <span class="pointer-events-none">削除</span>
+            </button>
+            <button onclick="window.deselectAllPages(event)" class="p-2 text-gray-400 hover:text-gray-600 cursor-pointer active:bg-gray-100 rounded-full">
+                <i data-lucide="x" class="w-5 h-5 pointer-events-none"></i>
+            </button>
+        </div>
+    </div>
+
+    <!-- Custom Confirm Modal (New) -->
+    <div id="confirmModal" class="fixed inset-0 z-[200] flex items-center justify-center bg-black/50 hidden opacity-0 transition-opacity duration-200">
+        <div class="bg-white rounded-lg shadow-xl p-6 w-full max-w-sm mx-4 transform transition-all scale-95">
+            <h3 class="text-lg font-bold text-gray-900 mb-2">ページの削除</h3>
+            <p id="confirmMessage" class="text-gray-600 mb-6">選択したページを削除してもよろしいですか？</p>
+            <div class="flex justify-end gap-3">
+                <button id="cancelConfirmBtn" class="px-4 py-2 text-gray-600 hover:bg-gray-100 rounded-lg transition text-sm font-medium">キャンセル</button>
+                <button id="okConfirmBtn" class="px-4 py-2 bg-red-600 text-white hover:bg-red-700 rounded-lg transition text-sm font-medium shadow-sm">削除する</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Preview Modal -->
+    <div id="previewModal" class="fixed inset-0 z-[60] flex items-center justify-center bg-black/90 hidden opacity-0 transition-opacity duration-200" tabindex="-1">
+        <div class="relative w-full h-full flex flex-col items-center justify-center p-4">
+            
+            <!-- Close Button -->
+            <div class="absolute top-4 right-4 z-20">
+                 <button id="closePreviewBtn" class="bg-white/10 hover:bg-white/20 text-white p-2 rounded-full backdrop-blur-sm transition">
+                    <i data-lucide="x" class="w-8 h-8 pointer-events-none"></i>
+                </button>
+            </div>
+            
+            <!-- Canvas Container -->
+            <div id="previewContainer" class="relative flex-1 w-full overflow-auto flex items-center justify-center">
+                <canvas id="previewCanvas" class="shadow-2xl rounded-sm"></canvas>
+            </div>
+            
+            <!-- Bottom Controls -->
+            <div class="absolute bottom-6 flex items-center gap-4 z-20">
+                <div class="bg-black/60 text-white px-4 py-2 rounded-full backdrop-blur-md text-sm font-medium">
+                    <span id="previewPageNum">Page</span>
+                </div>
+                <div class="bg-black/60 text-white p-1 rounded-full backdrop-blur-md flex items-center">
+                    <button id="previewZoomOut" class="p-1.5 hover:bg-white/20 rounded-full transition">
+                        <i data-lucide="minus" class="w-4 h-4 pointer-events-none"></i>
+                    </button>
+                    <span id="previewZoomLevel" class="text-xs font-mono w-12 text-center">100%</span>
+                    <button id="previewZoomIn" class="p-1.5 hover:bg-white/20 rounded-full transition">
+                        <i data-lucide="plus" class="w-4 h-4 pointer-events-none"></i>
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Drag Overlay -->
+    <div id="dragOverlay" class="fixed inset-0 z-[70] flex items-center justify-center opacity-0 invisible pointer-events-none">
+        <div class="bg-white p-10 rounded-3xl shadow-2xl border-4 border-brand-500 border-dashed text-center transform scale-110 transition-transform">
+            <i data-lucide="file-plus" class="w-20 h-20 text-brand-600 mx-auto mb-4"></i>
+            <h2 class="text-3xl font-bold text-brand-700">追加するファイルをドロップ</h2>
+            <p class="text-gray-500 mt-2">PDF, JPG, PNG に対応</p>
+        </div>
+    </div>
+
+    <!-- Loading Overlay -->
+    <div id="loader" class="fixed inset-0 bg-white/80 z-[80] flex flex-col items-center justify-center hidden">
+        <div class="relative">
+            <div class="w-16 h-16 border-4 border-brand-100 border-t-brand-600 rounded-full animate-spin"></div>
+        </div>
+        <p id="loadingText" class="mt-4 text-brand-600 font-medium">処理中...</p>
+    </div>
+
+    <!-- Card Template -->
+    <template id="pageCardTemplate">
+        <div class="page-card group relative bg-white rounded-lg shadow-sm border border-gray-200 aspect-[1/1.4] flex flex-col cursor-pointer overflow-hidden" data-rotation="0">
+            <div class="px-2 py-1.5 border-b border-gray-100 flex justify-between items-center bg-gray-50 relative z-10 pointer-events-none h-8">
+                <span class="text-[10px] sm:text-xs font-mono text-gray-500 page-num-display font-bold transition-colors truncate max-w-[50%]">P.1</span>
+                <div class="flex gap-0.5 pointer-events-auto">
+                    <button type="button" class="rotate-btn p-1 hover:bg-brand-100 text-gray-500 hover:text-brand-600 rounded transition-colors" title="右に回転">
+                        <i data-lucide="rotate-cw" class="w-3.5 h-3.5 pointer-events-none"></i>
+                    </button>
+                    <button type="button" class="delete-btn p-1 hover:bg-red-100 text-gray-500 hover:text-red-500 rounded transition-colors" title="削除">
+                        <i data-lucide="x" class="w-3.5 h-3.5 pointer-events-none"></i>
+                    </button>
+                </div>
+            </div>
+            <div class="flex-1 overflow-hidden p-2 flex items-center justify-center bg-white relative">
+                <img class="page-thumb object-contain w-full h-full shadow-sm transition-transform duration-300 transform-gpu pointer-events-none select-none" alt="Thumbnail">
+            </div>
+            <div class="absolute inset-0 bg-brand-500/10 hidden group-[.selected]:block pointer-events-none"></div>
+        </div>
+    </template>
+
+    <script>
+        // --- Setup ---
+        const { PDFDocument, degrees, PageSizes } = PDFLib;
+        pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+        // Elements
+        const fileInput = document.getElementById('fileInput');
+        const grid = document.getElementById('grid');
+        const scrollArea = document.getElementById('scrollArea');
+        const emptyState = document.getElementById('emptyState');
+        const loader = document.getElementById('loader');
+        const loadingText = document.getElementById('loadingText');
+        const pageCountEl = document.getElementById('pageCount');
+        const dragOverlay = document.getElementById('dragOverlay');
+        const addPdfBtn = document.getElementById('addPdfBtn');
+        const addBlankBtn = document.getElementById('addBlankBtn');
+        const downloadBtn = document.getElementById('downloadBtn');
+        const clearAllBtn = document.getElementById('clearAllBtn');
+        const zoomSlider = document.getElementById('zoomSlider');
+        const filenameInput = document.getElementById('filenameInput');
+        
+        const selectionToolbar = document.getElementById('selectionToolbar');
+        const selectedCountBadge = document.getElementById('selectedCountBadge');
+        
+        // Preview Elements
+        const previewModal = document.getElementById('previewModal');
+        const previewCanvas = document.getElementById('previewCanvas');
+        const closePreviewBtn = document.getElementById('closePreviewBtn');
+        const previewPageNum = document.getElementById('previewPageNum');
+        const previewZoomIn = document.getElementById('previewZoomIn');
+        const previewZoomOut = document.getElementById('previewZoomOut');
+        const previewZoomLevel = document.getElementById('previewZoomLevel');
+
+        // Confirm Modal Elements
+        const confirmModal = document.getElementById('confirmModal');
+        const confirmMessage = document.getElementById('confirmMessage');
+        const cancelConfirmBtn = document.getElementById('cancelConfirmBtn');
+        const okConfirmBtn = document.getElementById('okConfirmBtn');
+
+        // State
+        const fileBuffers = new Map(); 
+        let lastSelectedIndex = -1;
+        let pendingAction = null; // Store action to execute after confirm
+        
+        // Preview State
+        let previewState = {
+            pdf: null,
+            pageIndex: 0,
+            rotation: 0,
+            zoom: 1.0,
+            baseScale: 1.0,
+            renderTask: null
+        };
+
+        // Sortable
+        new Sortable(grid, {
+            animation: 150,
+            ghostClass: 'sortable-ghost',
+            dragClass: 'sortable-drag',
+            delay: 100,
+            delayOnTouchOnly: true,
+            onEnd: updateUIState
+        });
+
+        lucide.createIcons();
+
+        // --- Initialization ---
+        const now = new Date();
+        const yyyy = now.getFullYear();
+        const mm = String(now.getMonth() + 1).padStart(2, '0');
+        const dd = String(now.getDate()).padStart(2, '0');
+        const random = Math.random().toString(36).substr(2, 6);
+        filenameInput.value = `${yyyy}${mm}${dd}_${random}`;
+
+
+        // --- Global Functions for Button Actions ---
+        
+        // Custom Confirm Logic replacing window.confirm
+        function showConfirmDialog(message, onConfirm) {
+            confirmMessage.textContent = message;
+            pendingAction = onConfirm;
+            confirmModal.classList.remove('hidden');
+            // Small delay to allow transition
+            requestAnimationFrame(() => {
+                confirmModal.classList.remove('opacity-0');
+                confirmModal.querySelector('div').classList.remove('scale-95');
+                confirmModal.querySelector('div').classList.add('scale-100');
+            });
+        }
+
+        function closeConfirmDialog() {
+            confirmModal.classList.add('opacity-0');
+            confirmModal.querySelector('div').classList.remove('scale-100');
+            confirmModal.querySelector('div').classList.add('scale-95');
+            setTimeout(() => {
+                confirmModal.classList.add('hidden');
+                pendingAction = null;
+            }, 200);
+        }
+
+        // Attach listeners to confirm modal buttons
+        cancelConfirmBtn.onclick = closeConfirmDialog;
+        okConfirmBtn.onclick = () => {
+            if (pendingAction) pendingAction();
+            closeConfirmDialog();
+        };
+
+        window.confirmDeletePages = function(e) {
+            if(e) e.stopPropagation();
+            const selected = grid.querySelectorAll('.page-card.selected');
+            if (selected.length === 0) return;
+            
+            showConfirmDialog(`${selected.length} ページを削除しますか？`, () => {
+                selected.forEach(card => card.remove());
+                updateUIState();
+                updateSelectionState();
+            });
+        };
+
+        window.confirmClearAll = function() {
+            if (grid.children.length === 0) return;
+            showConfirmDialog('全てのページを削除してもよろしいですか？', () => {
+                grid.innerHTML = '';
+                fileBuffers.clear();
+                updateUIState();
+                updateSelectionState();
+            });
+        };
+
+        window.rotateSelectedPages = function(e) {
+            if(e) e.stopPropagation();
+            const selected = grid.querySelectorAll('.page-card.selected');
+            if (selected.length === 0) return;
+            selected.forEach(card => rotateCard(card));
+        };
+
+        window.deselectAllPages = function(e) {
+            if(e) e.stopPropagation();
+            deselectAll();
+        };
+
+
+        // --- Event Listeners ---
+
+        addPdfBtn.addEventListener('click', () => fileInput.click());
+        addBlankBtn.addEventListener('click', addBlankPage);
+        fileInput.addEventListener('change', (e) => handleFiles(e.target.files));
+        downloadBtn.addEventListener('click', downloadPDF);
+        
+        zoomSlider.addEventListener('input', (e) => {
+            grid.style.setProperty('--card-width', `${e.target.value}px`);
+        });
+
+        clearAllBtn.addEventListener('click', window.confirmClearAll);
+
+        // Grid Interactions
+        grid.addEventListener('dblclick', (e) => {
+            const card = e.target.closest('.page-card');
+            if (card) openPreview(card);
+        });
+
+        grid.addEventListener('click', (e) => {
+            const card = e.target.closest('.page-card');
+            if (!card) {
+                // Clicked on grid background, deselect
+                if (e.target === grid) deselectAll();
+                return;
+            }
+
+            // If clicked on buttons inside card, handled by their specific logic (which stops prop)
+            // But we need to check manually since we are in delegation
+            const deleteBtn = e.target.closest('.delete-btn');
+            const rotateBtn = e.target.closest('.rotate-btn');
+
+            if (deleteBtn) {
+                e.stopPropagation();
+                card.remove();
+                updateUIState();
+                updateSelectionState();
+                return;
+            }
+            if (rotateBtn) {
+                e.stopPropagation();
+                rotateCard(card);
+                return;
+            }
+            
+            // Standard selection logic
+            handleCardSelection(card, e);
+        });
+
+        scrollArea.addEventListener('click', (e) => {
+            if (e.target === scrollArea) deselectAll();
+        });
+
+        // Keyboard & Preview
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape') {
+                if (!previewModal.classList.contains('hidden')) {
+                    closePreview();
+                    return;
+                }
+                if (!confirmModal.classList.contains('hidden')) {
+                    closeConfirmDialog();
+                    return;
+                }
+            }
+            if ((e.key === 'Delete' || e.key === 'Backspace') && !e.target.matches('input')) {
+                // Trigger via new function
+                window.confirmDeletePages();
+            }
+            if ((e.ctrlKey || e.metaKey) && e.key === 'a' && !e.target.matches('input')) {
+                e.preventDefault();
+                Array.from(grid.children).forEach(c => c.classList.add('selected'));
+                updateSelectionState();
+            }
+        });
+
+        closePreviewBtn.addEventListener('click', closePreview);
+        previewModal.addEventListener('click', (e) => { 
+            if (e.target === previewModal || e.target.id === 'previewContainer') closePreview(); 
+        });
+        
+        previewZoomIn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            changePreviewZoom(0.25);
+        });
+        
+        previewZoomOut.addEventListener('click', (e) => {
+            e.stopPropagation();
+            changePreviewZoom(-0.25);
+        });
+
+        // Drag & Drop
+        let dragCounter = 0;
+        document.body.addEventListener('dragenter', (e) => {
+            e.preventDefault();
+            dragCounter++;
+            if (e.dataTransfer.types.includes('Files')) showDragOverlay(true);
+        });
+        document.body.addEventListener('dragleave', (e) => {
+            e.preventDefault();
+            dragCounter--;
+            if (dragCounter === 0) showDragOverlay(false);
+        });
+        document.body.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            e.dataTransfer.dropEffect = 'copy';
+        });
+        document.body.addEventListener('drop', (e) => {
+            e.preventDefault();
+            dragCounter = 0;
+            showDragOverlay(false);
+            handleFiles(e.dataTransfer.files);
+        });
+
+        function showDragOverlay(show) {
+            if (show) {
+                dragOverlay.classList.remove('opacity-0', 'invisible');
+                dragOverlay.classList.add('pointer-events-auto');
+            } else {
+                dragOverlay.classList.add('opacity-0', 'invisible');
+                dragOverlay.classList.remove('pointer-events-auto');
+            }
+        }
+
+        // --- Core Logic ---
+
+        async function handleFiles(files) {
+            if (!files || files.length === 0) return;
+            showLoader(true, 'ファイルを読み込み中...');
+            
+            setTimeout(async () => {
+                try {
+                    for (let file of files) {
+                        const fileId = Date.now() + Math.random().toString(36).substr(2, 9);
+                        const arrayBuffer = await file.arrayBuffer();
+
+                        if (file.type === 'application/pdf') {
+                            // Store PDF buffer
+                            fileBuffers.set(fileId, arrayBuffer);
+                            await renderPdfThumbnails(arrayBuffer, fileId, file.name);
+                        } 
+                        else if (file.type.startsWith('image/')) {
+                            // Convert Image to PDF Buffer
+                            const pdfBuffer = await convertImageToPdf(arrayBuffer, file.type);
+                            fileBuffers.set(fileId, pdfBuffer);
+                            
+                            // Use the image itself for thumbnail
+                            const blob = new Blob([arrayBuffer], { type: file.type });
+                            const url = URL.createObjectURL(blob);
+                            addPageToGrid(url, fileId, 0, file.name); // Image PDF has 1 page (index 0)
+                        } 
+                        else {
+                            console.warn(`未対応の形式です: ${file.name}`);
+                        }
+                    }
+                    updateUIState();
+                } catch (err) {
+                    console.error(err);
+                    alert('エラー: ' + err.message);
+                } finally {
+                    showLoader(false);
+                    fileInput.value = ''; 
+                }
+            }, 50);
+        }
+
+        async function convertImageToPdf(imageBuffer, mimeType) {
+            const pdfDoc = await PDFDocument.create();
+            let image;
+            
+            if (mimeType === 'image/jpeg' || mimeType === 'image/jpg') {
+                image = await pdfDoc.embedJpg(imageBuffer);
+            } else if (mimeType === 'image/png') {
+                image = await pdfDoc.embedPng(imageBuffer);
+            } else {
+                throw new Error('Unsupported image type');
+            }
+
+            // A4 Size scaling
+            const page = pdfDoc.addPage(PageSizes.A4);
+            const { width, height } = image.scale(1);
+            
+            // Scale logic: Fit within A4 margins
+            const pageWidth = page.getWidth();
+            const pageHeight = page.getHeight();
+            const margin = 20;
+            const maxWidth = pageWidth - (margin * 2);
+            const maxHeight = pageHeight - (margin * 2);
+
+            const scale = Math.min(maxWidth / width, maxHeight / height, 1);
+            const dims = image.scale(scale);
+
+            page.drawImage(image, {
+                x: (pageWidth - dims.width) / 2,
+                y: (pageHeight - dims.height) / 2,
+                width: dims.width,
+                height: dims.height,
+            });
+
+            return await pdfDoc.save();
+        }
+
+        async function addBlankPage() {
+            showLoader(true, '空白ページを作成中...');
+            setTimeout(async () => {
+                try {
+                    const pdfDoc = await PDFDocument.create();
+                    pdfDoc.addPage(PageSizes.A4);
+                    const pdfBytes = await pdfDoc.save();
+                    
+                    const fileId = 'blank_' + Date.now();
+                    fileBuffers.set(fileId, pdfBytes.buffer);
+
+                    // Create white placeholder image
+                    const canvas = document.createElement('canvas');
+                    canvas.width = 420; // Increased resolution
+                    canvas.height = 594;
+                    const ctx = canvas.getContext('2d');
+                    ctx.fillStyle = 'white';
+                    ctx.fillRect(0,0, 420, 594);
+                    ctx.strokeStyle = '#eee';
+                    ctx.lineWidth = 2;
+                    ctx.strokeRect(0,0, 420, 594); // slight border
+                    
+                    addPageToGrid(canvas.toDataURL(), fileId, 0, '空白ページ');
+                    updateUIState();
+                } catch (e) {
+                    console.error(e);
+                    alert('空白ページの作成に失敗しました');
+                } finally {
+                    showLoader(false);
+                }
+            }, 10);
+        }
+
+        async function renderPdfThumbnails(arrayBuffer, fileId, fileName) {
+            try {
+                // Use slice(0) to prevent detached buffer issues
+                const pdf = await pdfjsLib.getDocument({ data: arrayBuffer.slice(0) }).promise;
+                
+                for (let i = 1; i <= pdf.numPages; i++) {
+                    const page = await pdf.getPage(i);
+                    const viewport = page.getViewport({ scale: 1.0 }); 
+                    const canvas = document.createElement('canvas');
+                    const context = canvas.getContext('2d');
+                    canvas.height = viewport.height;
+                    canvas.width = viewport.width;
+
+                    await page.render({ canvasContext: context, viewport: viewport }).promise;
+                    addPageToGrid(canvas.toDataURL(), fileId, i - 1, fileName); 
+                }
+            } catch (e) {
+                console.error("Thumbnail error", e);
+                alert(`${fileName} の読み込みに失敗しました。`);
+            }
+        }
+
+        function addPageToGrid(imgUrl, fileId, pageIndex, fileName) {
+            const template = document.getElementById('pageCardTemplate');
+            const clone = template.content.cloneNode(true);
+            const card = clone.querySelector('.page-card');
+            
+            card.dataset.fileId = fileId;
+            card.dataset.pageIndex = pageIndex;
+            card.dataset.rotation = 0;
+
+            const img = clone.querySelector('img');
+            img.src = imgUrl;
+
+            grid.appendChild(clone);
+            lucide.createIcons({ root: card });
+        }
+
+        // --- Preview Logic ---
+
+        async function openPreview(card) {
+            const fileId = card.dataset.fileId;
+            const pageIndex = parseInt(card.dataset.pageIndex);
+            const rotation = parseInt(card.dataset.rotation || 0);
+            const pageNumText = card.querySelector('.page-num-display').textContent;
+
+            const buffer = fileBuffers.get(fileId);
+            if (!buffer) return;
+
+            // Reset Zoom
+            previewState.zoom = 1.0;
+            previewZoomLevel.textContent = '100%';
+
+            previewModal.classList.remove('hidden');
+            requestAnimationFrame(() => previewModal.classList.remove('opacity-0'));
+            previewPageNum.textContent = pageNumText;
+            
+            // Clear Canvas
+            const ctx = previewCanvas.getContext('2d');
+            ctx.clearRect(0, 0, previewCanvas.width, previewCanvas.height);
+            previewCanvas.width = 0;
+            previewCanvas.height = 0;
+
+            try {
+                // Use slice(0) for safety
+                const pdf = await pdfjsLib.getDocument({ data: buffer.slice(0) }).promise;
+                previewState.pdf = pdf;
+                previewState.pageIndex = pageIndex;
+                previewState.rotation = rotation;
+
+                // Initial Render (Fit to screen)
+                await renderPreviewPage();
+
+            } catch (err) {
+                console.error(err);
+                alert('プレビューエラー: ' + err.message);
+                closePreview();
+            }
+        }
+
+        async function renderPreviewPage() {
+            if (!previewState.pdf) return;
+
+            if (previewState.renderTask) {
+                try {
+                    await previewState.renderTask.cancel();
+                } catch(e) { /* ignore cancel error */ }
+            }
+
+            const page = await previewState.pdf.getPage(previewState.pageIndex + 1);
+            const totalRotation = (page.rotate + previewState.rotation) % 360;
+
+            if (previewState.zoom === 1.0) {
+                 const rotatedViewport = page.getViewport({ scale: 1.0, rotation: totalRotation });
+                 const maxWidth = window.innerWidth * 0.9;
+                 const maxHeight = window.innerHeight * 0.8;
+                 
+                 const scaleX = maxWidth / rotatedViewport.width;
+                 const scaleY = maxHeight / rotatedViewport.height;
+                 previewState.baseScale = Math.min(scaleX, scaleY, 2.0); 
+            }
+
+            const finalScale = previewState.baseScale * previewState.zoom;
+            const viewport = page.getViewport({ scale: finalScale, rotation: totalRotation });
+            
+            previewCanvas.width = viewport.width;
+            previewCanvas.height = viewport.height;
+            const ctx = previewCanvas.getContext('2d');
+
+            const renderContext = {
+                canvasContext: ctx,
+                viewport: viewport
+            };
+
+            previewState.renderTask = page.render(renderContext);
+            
+            try {
+                await previewState.renderTask.promise;
+                previewState.renderTask = null;
+            } catch (e) {
+                if (e.name !== 'RenderingCancelledException') {
+                    console.error(e);
+                }
+            }
+        }
+
+        function changePreviewZoom(delta) {
+            const newZoom = previewState.zoom + delta;
+            if (newZoom < 0.25 || newZoom > 5.0) return;
+            
+            previewState.zoom = newZoom;
+            previewZoomLevel.textContent = `${Math.round(previewState.zoom * 100)}%`;
+            renderPreviewPage();
+        }
+
+        function closePreview() {
+            previewModal.classList.add('opacity-0');
+            setTimeout(() => {
+                previewModal.classList.add('hidden');
+                const ctx = previewCanvas.getContext('2d');
+                ctx.clearRect(0, 0, previewCanvas.width, previewCanvas.height);
+                previewCanvas.width = 0;
+                previewCanvas.height = 0;
+                previewState.pdf = null;
+            }, 200);
+        }
+
+        async function downloadPDF() {
+            const cards = Array.from(grid.children);
+            if (cards.length === 0) return;
+
+            const filename = filenameInput.value.trim() || 'combined';
+            showLoader(true, 'PDFを作成中...');
+
+            setTimeout(async () => {
+                try {
+                    const newPdf = await PDFDocument.create();
+                    const loadedDocs = new Map();
+
+                    for (const card of cards) {
+                        const fileId = card.dataset.fileId;
+                        const pageIndex = parseInt(card.dataset.pageIndex);
+                        const rotation = parseInt(card.dataset.rotation || 0);
+
+                        let srcDoc = loadedDocs.get(fileId);
+                        if (!srcDoc) {
+                            const buffer = fileBuffers.get(fileId);
+                            if (!buffer) throw new Error('Source missing');
+                            srcDoc = await PDFDocument.load(buffer.slice(0));
+                            loadedDocs.set(fileId, srcDoc);
+                        }
+
+                        const [copiedPage] = await newPdf.copyPages(srcDoc, [pageIndex]);
+                        const existingRotation = copiedPage.getRotation().angle;
+                        copiedPage.setRotation(degrees(existingRotation + rotation));
+                        newPdf.addPage(copiedPage);
+                    }
+
+                    const pdfBytes = await newPdf.save();
+                    const blob = new Blob([pdfBytes], { type: 'application/pdf' });
+                    const link = document.createElement('a');
+                    link.href = URL.createObjectURL(blob);
+                    link.download = `${filename}.pdf`; // Use custom filename
+                    link.click();
+
+                } catch (err) {
+                    console.error(err);
+                    alert('作成エラー: ' + err.message);
+                } finally {
+                    showLoader(false);
+                }
+            }, 50);
+        }
+
+        // Helpers
+        function updateUIState() {
+            const cards = grid.children;
+            const hasPages = cards.length > 0;
+            
+            emptyState.style.display = hasPages ? 'none' : 'flex';
+            downloadBtn.disabled = !hasPages;
+            if (hasPages) {
+                downloadBtn.classList.remove('opacity-50', 'cursor-not-allowed');
+                clearAllBtn.disabled = false;
+                clearAllBtn.classList.remove('opacity-50', 'cursor-not-allowed');
+            } else {
+                downloadBtn.classList.add('opacity-50', 'cursor-not-allowed');
+                clearAllBtn.disabled = true;
+                clearAllBtn.classList.add('opacity-50', 'cursor-not-allowed');
+            }
+            
+            pageCountEl.textContent = `${cards.length} ページ`;
+            
+            Array.from(cards).forEach((card, idx) => {
+                const numDisplay = card.querySelector('.page-num-display');
+                if(numDisplay) numDisplay.textContent = `P.${idx + 1}`;
+            });
+        }
+
+        function handleCardSelection(clickedCard, event) {
+            const cards = Array.from(grid.children);
+            const clickedIndex = cards.indexOf(clickedCard);
+
+            if (event.shiftKey && lastSelectedIndex !== -1) {
+                const start = Math.min(lastSelectedIndex, clickedIndex);
+                const end = Math.max(lastSelectedIndex, clickedIndex);
+                if (!event.ctrlKey && !event.metaKey) deselectAll(); 
+                for (let i = start; i <= end; i++) cards[i].classList.add('selected');
+            } else if (event.ctrlKey || event.metaKey) {
+                clickedCard.classList.toggle('selected');
+                lastSelectedIndex = clickedIndex;
+            } else {
+                deselectAll();
+                clickedCard.classList.add('selected');
+                lastSelectedIndex = clickedIndex;
+            }
+            updateSelectionState();
+        }
+
+        function deselectAll() {
+            grid.querySelectorAll('.page-card.selected').forEach(c => c.classList.remove('selected'));
+            updateSelectionState();
+        }
+
+        function updateSelectionState() {
+            const selectedCount = grid.querySelectorAll('.page-card.selected').length;
+            if (selectedCount > 0) {
+                selectionToolbar.classList.remove('hidden-toolbar');
+                selectedCountBadge.textContent = selectedCount;
+                scrollArea.style.paddingBottom = '80px';
+            } else {
+                selectionToolbar.classList.add('hidden-toolbar');
+                scrollArea.style.paddingBottom = '0px';
+            }
+        }
+
+        function rotateCard(card) {
+            const img = card.querySelector('img');
+            let currentRot = parseInt(card.dataset.rotation || 0);
+            currentRot = (currentRot + 90) % 360;
+            card.dataset.rotation = currentRot;
+            img.style.transform = `rotate(${currentRot}deg)`;
+        }
+
+        function showLoader(show, text = '処理中...') {
+            loader.classList.toggle('hidden', !show);
+            loadingText.textContent = text;
+        }
+
+        updateUIState();
+    </script>
+</body>
+</html>
